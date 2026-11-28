@@ -1,0 +1,85 @@
+name: Import verified MarginScope project
+on:
+  push:
+    branches: [marginscope-import]
+    paths: ['.github/workflows/import-marginscope.yml']
+permissions:
+  contents: write
+jobs:
+  import-project:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: marginscope-import
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Import the verified snapshot
+        run: |
+          git remote add verified-source https://github.com/shivamcse0359/Sales-Performance-Dashboard-1.git
+          git fetch verified-source 8dfa9f38c706c476e94cc2539e0f7146f393d9be --depth=1
+          git show HEAD:.github/workflows/import-marginscope.yml > /tmp/import-marginscope.yml
+          git read-tree --reset -u FETCH_HEAD^{tree}
+          rm -rf .github/workflows
+          mkdir -p .github/workflows
+          cp /tmp/import-marginscope.yml .github/workflows/import-marginscope.yml
+      - name: Set the Shubho repository links
+        run: |
+          pip install pymupdf
+          python - <<'PY'
+          from pathlib import Path
+          import fitz
+          source='https://github.com/shivamcse0359/Sales-Performance-Dashboard-1'
+          target='https://github.com/ShubhoSarkar104/SalesPerformanceDashboard_ShubhoSarkar_2500320101149'
+          p=Path('README.md')
+          p.write_text(p.read_text().replace('Repository: '+source, 'Repository: '+target), encoding='utf-8')
+          for filename in ['submission/03_Project_Report.pdf','submission/08_README_and_GitHub.pdf']:
+              path=Path(filename)
+              document=fitz.open(path)
+              changed=False
+              for page in document:
+                  boxes=page.search_for(source)
+                  links=[link for link in page.get_links() if link.get('uri')==source]
+                  if not boxes and not links:
+                      continue
+                  for link in links:
+                      page.delete_link(link)
+                  if not boxes:
+                      boxes=[fitz.Rect(link['from']) for link in links]
+                  rect=fitz.Rect(boxes[0])
+                  for box in boxes[1:]:
+                      rect.include_rect(box)
+                  for box in boxes:
+                      page.add_redact_annot(box, fill=(1,1,1))
+                  page.apply_redactions()
+                  area=fitz.Rect(rect.x0,rect.y0-1, min(page.rect.width-40,rect.x0+500),rect.y0+32)
+                  text='https://github.com/ShubhoSarkar104/\nSalesPerformanceDashboard_ShubhoSarkar_2500320101149'
+                  result=page.insert_textbox(area,text,fontname='helv',fontsize=8.5,color=(0.46,0.27,0.16))
+                  assert result>=0, (filename,result)
+                  page.insert_link({'kind':fitz.LINK_URI,'from':area,'uri':target})
+                  changed=True
+              assert changed,filename
+              saved=path.with_suffix('.updated.pdf')
+              document.save(saved,garbage=4,deflate=True)
+              document.close()
+              saved.replace(path)
+          PY
+      - name: Verify and publish files
+        run: |
+          python - <<'PY'
+          import json, zipfile
+          from pathlib import Path
+          assert Path('powerbi/MarginScope.pbix').stat().st_size==433441
+          with zipfile.ZipFile('powerbi/MarginScope.pbix') as z:
+              assert 'DataModel' in z.namelist()
+          assert json.load(open('reports/reconciliation.json'))['status']=='PASS'
+          assert len(list(Path('submission').iterdir()))==8
+          print('Native PBIX, reconciliation and eight submission files confirmed.')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Import verified MarginScope files for Shubho Sarkar'
+          git push origin HEAD:marginscope-import
